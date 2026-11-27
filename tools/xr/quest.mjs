@@ -453,6 +453,9 @@ export class Quest {
         } finally {
           await p.evaluate(() => (window.__cc.paused = false));
         }
+        // while paused, the XR camera's world matrix loses the rig; render once so the
+        // next command reads the head where it really is (it matters once you have teleported)
+        await this.frames(1);
         return { file };
       }
       case 'find':
