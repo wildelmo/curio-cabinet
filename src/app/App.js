@@ -313,8 +313,8 @@ export class App {
       shelfHover = this.desktop.shelfHover;
     }
 
-    // life-size: keep the control panel near the viewer
-    if (this.stage.mode === 'life') {
+    // life-size (or hands away from the table): keep the control panel near the viewer
+    if (this.stage.mode === 'life' || (xr && this.interaction.wantsPanelNearby(this.camera))) {
       const head = this.camera.getWorldPosition(this._v);
       const fwd = this.camera.getWorldDirection(this._f);
       fwd.y = 0;
@@ -323,7 +323,7 @@ export class App {
       want.y = head.y - 0.55;
       this.panel.group.position.lerp(want, Math.min(1, dt * 3));
       this.panel.group.rotation.set(-0.75, Math.atan2(fwd.x, fwd.z) + Math.PI, 0, 'YXZ');
-      this.card.mesh.visible = false;
+      this.card.mesh.visible = this.stage.mode !== 'life';
     } else {
       this.panel.group.position.lerp(this.panelHome, Math.min(1, dt * 4));
       this.panel.group.rotation.set(-0.75, 0, 0);
@@ -342,7 +342,7 @@ export class App {
     // hover label over a pedestal
     if (shelfHover && this.stage.mode !== 'life') {
       const it = shelfHover;
-      this.hoverLabel.set(it.entry.name, it.entry.comingSoon ? 'coming soon' : it.onStage ? 'on the table' : 'pull the trigger to bring it to the table');
+      this.hoverLabel.set(it.entry.name, it.entry.comingSoon ? 'coming soon' : it.onStage ? 'on the table' : this.interaction.usingHands ? 'pinch to bring it to the table' : 'pull the trigger to bring it to the table');
       it.group.getWorldPosition(this._v);
       this.hoverLabel.mesh.position.copy(this._v).add(new THREE.Vector3(0, 1.48, 0));
       this.hoverLabel.mesh.lookAt(this.camera.getWorldPosition(this._f));

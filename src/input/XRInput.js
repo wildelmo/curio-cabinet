@@ -1,4 +1,6 @@
+import * as THREE from 'three';
 import { TIP_OFFSET } from './HandState.js';
+import { HandModel } from './HandModel.js';
 
 /**
  * Reads Meta Quest Touch controllers (xr-standard gamepad mapping) and
@@ -6,7 +8,17 @@ import { TIP_OFFSET } from './HandState.js';
  *
  * Touch mapping: buttons[0] trigger, [1] squeeze, [3] thumbstick press,
  * [4] A/X, [5] B/Y; axes[2], axes[3] thumbstick.
+ *
+ * Tracked hands: the target ray (Quest's own emulated hand ray) points, the
+ * index tip is the tip, and a pinch (button 0 of the hand's gamepad, or
+ * three's pinch events when there is no gamepad) is the trigger. A pinch that
+ * starts while the palm faces the head is the system menu gesture and is
+ * ignored until the fingers open again. Hands have no squeeze, sticks or
+ * buttons: Interaction turns the one pinch into press, grab or teleport.
  */
+const PALM_FACING = 0.55; // cos of the angle between the palm and the way to the head
+const PALM_RELEASE = 0.4; // hysteresis: stop counting as facing below this
+
 export class XRInput {
   constructor(renderer, rig, hands) {
     this.renderer = renderer;
@@ -21,6 +33,10 @@ export class XRInput {
       grip.name = `xr-grip-${i}`;
       hand.name = `xr-hand-${i}`;
       rig.add(ray, grip, hand);
+      // the glove lives in three's hand space, which three shows only while a hand is tracked
+      const model = new HandModel(i);
+      hand.add(model.group);
+      hand.userData.model = model;
       const slot = { ray, grip, hand, source: null, state: null, pinching: false };
       ray.addEventListener('connected', (e) => this.onConnected(slot, e.data));
       ray.addEventListener('disconnected', () => this.onDisconnected(slot));
@@ -29,6 +45,12 @@ export class XRInput {
       this.slots.push(slot);
     }
     this.onConnect = null; // callback(handState)
+    this._head = new THREE.Vector3();
+    this._a = new THREE.Vector3();
+    this._b = new THREE.Vector3();
+    this._palm = new THREE.Vector3();
+    this._q = new THREE.Quaternion();
+    this._one = new THREE.Vector3(1, 1, 1);
   }
 
   onConnected(slot, source) {
@@ -37,6 +59,9 @@ export class XRInput {
       handedness = this.hands.right.connected ? 'left' : 'right';
     }
     const hs = this.hands[handedness];
+    // a source of the same hand that is still listed in another slot (a swap
+    // whose removal has not arrived yet) no longer owns this HandState
+    for (const other of this.slots) if (other !== slot && other.state === hs) other.state = null;
     slot.source = source;
     slot.state = hs;
     hs.connected = true;
@@ -46,18 +71,29 @@ export class XRInput {
     hs.ray = slot.ray;
     hs.grip = slot.grip;
     hs.handObject = slot.hand;
+    hs.handVisible = false;
+    hs.pinchRaw = false;
+    hs.pinchBlocked = false;
+    hs.palmFacing = false;
+    hs.hasHold = false;
     if (this.onConnect) this.onConnect(hs, slot);
   }
 
   onDisconnected(slot) {
     const hs = slot.state;
-    if (hs) {
+    // only clear the HandState if this slot still owns it
+    if (hs && hs.source === slot.source) {
       hs.connected = false;
       hs.gamepad = null;
       hs.trigger = 0;
       hs.squeeze = 0;
       hs.stick.set(0, 0);
       hs.setButtons({});
+      hs.handVisible = false;
+      hs.pinchRaw = false;
+      hs.pinchBlocked = false;
+      hs.palmFacing = false;
+      hs.hasHold = false;
     }
     slot.source = null;
     slot.state = null;
@@ -69,27 +105,8 @@ export class XRInput {
       const hs = slot.state;
       if (!hs) continue;
       const src = slot.source;
-      if (hs.isTrackedHand) {
-        // tracked hands: the index tip points, a pinch acts as the trigger
-        const joints = slot.hand.joints || {};
-        const tipJoint = joints['index-finger-tip'];
-        if (tipJoint) {
-          tipJoint.updateWorldMatrix(true, false);
-          hs.tip.setFromMatrixPosition(tipJoint.matrixWorld);
-          hs.tipQuat.setFromRotationMatrix(tipJoint.matrixWorld);
-          hs.hasTip = true;
-        }
-        const wrist = joints['wrist'];
-        if (wrist) {
-          wrist.updateWorldMatrix(true, false);
-          hs.rayOrigin.setFromMatrixPosition(wrist.matrixWorld);
-          hs.rayDir.set(0, 0, -1).transformDirection(slot.ray.matrixWorld);
-        }
-        hs.trigger = slot.pinching ? 1 : 0;
-        hs.squeeze = 0;
-        hs.stick.set(0, 0);
-        hs.setButtons({});
-      } else {
+      if (hs.isTrackedHand) this.updateHand(slot, hs, src);
+      else {
         hs.updateTipFromRay(TIP_OFFSET);
         const gp = src.gamepad;
         if (gp) {
@@ -109,5 +126,54 @@ export class XRInput {
       }
       hs.commit(dt);
     }
+  }
+
+  updateHand(slot, hs, src) {
+    // point with the hand's own target ray (as in the Quest home environment)
+    hs.updateTipFromRay(0);
+    const joints = slot.hand.joints || {};
+    const tip = joints['index-finger-tip'];
+    const thumb = joints['thumb-tip'];
+    const wrist = joints['wrist'];
+    hs.handVisible = !!(slot.hand.visible && tip && thumb && wrist && tip.visible !== false && wrist.visible !== false);
+    if (hs.handVisible) {
+      tip.updateWorldMatrix(true, false);
+      thumb.updateWorldMatrix(true, false);
+      wrist.updateWorldMatrix(true, false);
+      hs.tip.setFromMatrixPosition(tip.matrixWorld);
+      hs.tipQuat.setFromRotationMatrix(tip.matrixWorld);
+      this._a.setFromMatrixPosition(thumb.matrixWorld);
+      hs.pinchPoint.copy(hs.tip).add(this._a).multiplyScalar(0.5);
+      const gap = hs.tip.distanceTo(this._a);
+      hs.pinchCloseness = THREE.MathUtils.clamp((0.06 - gap) / 0.045, 0, 1);
+      // hold by the pinch point, turned with the wrist
+      this._b.setFromMatrixPosition(wrist.matrixWorld);
+      this._q.setFromRotationMatrix(wrist.matrixWorld);
+      hs.holdMatrix.compose(hs.pinchPoint, this._q, this._one);
+      hs.hasHold = true;
+      // the palm faces wrist -Y; is it turned toward the eyes?
+      this._palm.set(0, -1, 0).applyQuaternion(this._q);
+      this.renderer.xr.getCamera().getWorldPosition(this._head);
+      this._head.sub(this._b).normalize();
+      const d = this._palm.dot(this._head);
+      hs.palmFacing = hs.palmFacing ? d > PALM_RELEASE : d > PALM_FACING;
+    } else {
+      hs.pinchCloseness = 0;
+      hs.hasHold = false;
+      hs.palmFacing = false;
+    }
+    // Quest's hand gamepad carries the pinch as a button press (button 0)
+    const gp = src.gamepad;
+    const b = gp && gp.buttons;
+    const pinch = b && b[0] ? !!b[0].pressed : slot.pinching;
+    // a pinch that starts while the palm faces you belongs to the system
+    if (pinch && !hs.pinchRaw && hs.palmFacing) hs.pinchBlocked = true;
+    if (!pinch) hs.pinchBlocked = false;
+    // tracking lost: let go
+    hs.pinchRaw = pinch && hs.handVisible;
+    hs.trigger = hs.pinchRaw && !hs.pinchBlocked ? 1 : 0;
+    hs.squeeze = 0;
+    hs.stick.set(0, 0);
+    hs.setButtons({});
   }
 }
