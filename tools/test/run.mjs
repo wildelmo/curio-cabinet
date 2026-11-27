@@ -17,7 +17,7 @@ import { openQuest } from '../xr/quest.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'docs', 'screenshots');
 const QUICK = process.argv.includes('--quick');
-// --only=desktop|quest|globe-desktop|globe|exit|iwer runs just that section
+// --only=desktop|quest|globe-desktop|globe|exit|iwer|hands runs just that section
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7);
 const want = (name) => !ONLY || ONLY === name;
 fs.mkdirSync(OUT, { recursive: true });
@@ -574,6 +574,218 @@ if (want('iwer')) {
   await run({ cmd: 'press', hand: 'right', button: 'trigger' });
   await q.page.waitForFunction(() => window.__cc.closed, null, { timeout: 60000 }).catch(() => {});
   check(await q.page.evaluate(() => window.__cc.closed && !window.__cc.renderer.xr.isPresenting), 'the Exit button leaves VR');
+  await q.page.close();
+}
+
+// ------------------------------------------------ tracked hands, no controllers
+// The whole visit with hands only, on IWER's articulated hands: point and
+// pinch a pedestal and the panel, pinch the curio to pick it up, stretch it
+// with two hands, teleport on the floor and on the walkway, leave with Exit.
+// Pictures go to shots/hands-test (git-ignored), not docs/screenshots.
+console.log('\n▶ Tracked hands on a Quest 3 (IWER): pinch, grab, stretch, teleport');
+if (want('hands')) {
+  const HOUT = path.join(ROOT, 'shots', 'hands-test');
+  const q = await openQuest(browser, url, { query: '?instant&empty', size: [960, 720], errors, out: HOUT });
+  const run = (c) => q.run(c);
+  const st = () => run({ cmd: 'state' });
+  const ev = (fn, arg) => q.page.evaluate(fn, arg);
+  const until = (fn, arg, timeout = 120000) => q.page.waitForFunction(fn, arg, { timeout }).catch(() => {});
+  const hand = (side) =>
+    ev((s) => {
+      const a = window.__cc;
+      const h = a.hands[s];
+      const p = a.interaction.pointers[s];
+      return { connected: h.connected, tracked: h.isTrackedHand, visible: h.handVisible, palm: h.palmFacing, blocked: h.pinchBlocked, trigger: h.trigger, aim: p.aim, role: p.role, model: !!h.handObject?.userData.model.group.visible && h.handObject.visible, wand: p.group.children[2].visible };
+    }, side);
+  const headXZ = () => ev(() => {
+    const p = window.__cc.camera.getWorldPosition(window.__cc.camera.position.clone());
+    return [p.x, p.z];
+  });
+  const rigR = () => ev(() => Math.hypot(window.__cc.rig.position.x, window.__cc.rig.position.z));
+  const teleports = () => ev(() => window.__cc.interaction.teleport.count);
+  const landed = (n) => until((n) => window.__cc.interaction.teleport.count > n && !window.__cc.interaction.teleport.busy, n);
+
+  check((await run({ cmd: 'enter' })).presenting, 'enters VR as a Quest 3');
+  // controllers first: the trigger on the floor teleports there (head off the XR origin, so head and rig differ)
+  await run({ cmd: 'head', at: [0.4, 1.6, 0.3], yaw: 0, pitch: -0.3 });
+  let r = await hand('right');
+  check(r.connected && !r.tracked && r.wand && !r.model, 'with controllers: the brass wand shows and no hand is drawn');
+  let n = await teleports();
+  await run({ cmd: 'aim', hand: 'right', at: [1.6, 0, 1.4] });
+  await run({ cmd: 'down', hand: 'right', button: 'trigger' });
+  const armed = await ev(() => window.__cc.interaction.teleport.markers.right.visible);
+  await run({ cmd: 'up', hand: 'right', button: 'trigger' });
+  await landed(n);
+  let h = await headXZ();
+  check(armed && Math.hypot(h[0] - 1.6, h[1] - 1.4) < 0.15, `controller trigger held on the floor shows the marker, letting go teleports there (head at ${h.map((v) => v.toFixed(2)).join(', ')})`);
+  await ev(() => window.__cc.recenter(new window.__cc.rig.position.constructor(0, 0, 0), 0));
+
+  // hands
+  await run({ cmd: 'input', mode: 'hand' });
+  await run({ cmd: 'head', at: [0, 1.6, 0], yaw: 0, pitch: -0.4 });
+  const L = await hand('left');
+  r = await hand('right');
+  check(r.tracked && L.tracked && r.visible && L.visible && r.model && L.model && !r.wand && !L.wand, 'swapping to hands: both gloves drawn from the joints, no wands');
+  check((await ev(() => window.__cc.card.controls)) === 'hands', 'the "how to play" card switches to hand controls');
+  await run({ cmd: 'head', at: [0.5, 1.25, -0.6], look: 'info-card' });
+  await run({ cmd: 'shot', file: 'hands-card.png' });
+  await run({ cmd: 'head', at: [0, 1.6, 0], yaw: 0, pitch: -0.4 });
+  // point at the snow globe's pedestal and pinch
+  const ped = await run({ cmd: 'find', name: 'pedestal:globe' });
+  await run({ cmd: 'aim', hand: 'right', at: [ped.center[0], 0.55, ped.center[2]] });
+  r = await hand('right');
+  await run({ cmd: 'pinch', hand: 'right' });
+  await until(() => window.__cc.stage.asset?.info.id === 'globe' && !window.__cc.stage.loading, null, 300000);
+  let s = await st();
+  check(r.aim === 'shelf' && s.asset === 'globe', `pointing at the globe's pedestal and pinching brings it to the table (ray on ${r.aim})`);
+  // a panel button: Shake
+  await run({ cmd: 'head', yaw: 0, pitch: -0.8 });
+  await run({ cmd: 'aim', hand: 'right', at: 'button:shake' });
+  r = await hand('right');
+  const ag0 = await ev(() => window.__cc.stage.asset.state.agitation);
+  await run({ cmd: 'shot', file: 'hands-point-button.png' });
+  await run({ cmd: 'pinch', hand: 'right' });
+  const ag1 = await ev(() => window.__cc.stage.asset.state.agitation);
+  check(r.aim === 'button' && ag1 > ag0 + 0.2, `pinching the Shake button shakes the globe (agitation ${ag0.toFixed(2)} → ${ag1.toFixed(2)})`);
+  await until(() => window.__cc.stage.asset.state.agitation < 0.25, null, 120000);
+  // reach into the globe, pinch, lift it
+  await run({ cmd: 'head', at: [0, 1.6, 0], look: 'proxy:hero' });
+  await run({ cmd: 'place', hand: 'right', at: 'proxy:hero' });
+  r = await hand('right');
+  await run({ cmd: 'pinchdown', hand: 'right' });
+  s = await st();
+  check(r.aim === 'hero' && s.grabbed && (await hand('right')).role === 'grab', 'a pinch inside the globe picks it up');
+  await run({ cmd: 'move', hand: 'right', to: [0.1, 1.35, -0.35], ms: 600 });
+  let held = await run({ cmd: 'find', name: 'proxy:hero' });
+  check(Math.abs(held.center[1] - 1.35) < 0.08, `it follows the pinch (${held.center.map((v) => v.toFixed(2)).join(', ')})`);
+  await until(() => window.__cc.stage.asset.state.agitation < 0.25, null, 120000);
+  const sh0 = await ev(() => window.__cc.stage.asset.state.agitation);
+  await run({ cmd: 'shake', hand: 'right', amplitude: 0.12, count: 16 });
+  const sh1 = await ev(() => window.__cc.stage.asset.state.agitation);
+  check(sh1 > sh0 + 0.3, `shaking the pinched globe shakes up the snow (${sh0.toFixed(2)} → ${sh1.toFixed(2)})`);
+  await run({ cmd: 'head', look: 'proxy:hero' });
+  await run({ cmd: 'shot', file: 'hands-pinch-grab.png' });
+  // the other hand pinches it too, and both pull apart
+  await run({ cmd: 'move', hand: 'right', to: [0.1, 1.3, -0.75], ms: 500 });
+  held = await run({ cmd: 'find', name: 'proxy:hero' });
+  const scale0 = (await st()).scale;
+  await run({ cmd: 'place', hand: 'left', at: [held.center[0] - 0.12, held.center[1], held.center[2]] });
+  await run({ cmd: 'pinchdown', hand: 'left' });
+  const two = await ev(() => !!window.__cc.interaction.two);
+  await run({ cmd: 'move', hand: 'right', to: [held.center[0] + 0.14, held.center[1], held.center[2]], ms: 500 });
+  await run({ cmd: 'move', hand: 'left', to: [held.center[0] - 0.16, held.center[1], held.center[2]], ms: 500 });
+  s = await st();
+  check(two && s.scale > scale0 * 1.5, `pinching with both hands and pulling apart stretches it (${scale0.toFixed(4)} → ${s.scale.toFixed(4)})`);
+  await run({ cmd: 'head', look: 'proxy:hero' });
+  await run({ cmd: 'shot', file: 'hands-two-hand-stretch.png' });
+  await run({ cmd: 'pinchup', hand: 'left' });
+  await run({ cmd: 'pinchup', hand: 'right' });
+  check(!(await st()).grabbed, 'opening both pinches lets go; it stays where it is');
+  // swapping to controllers mid-grab lets go cleanly, and back again
+  held = await run({ cmd: 'find', name: 'proxy:hero' });
+  await run({ cmd: 'place', hand: 'right', at: held.center });
+  await run({ cmd: 'pinchdown', hand: 'right' });
+  const grabbedBefore = (await st()).grabbed;
+  await run({ cmd: 'input', mode: 'controller' });
+  r = await hand('right');
+  s = await st();
+  check(grabbedBefore && !s.grabbed && r.wand && !r.model && (await ev(() => window.__cc.card.controls)) === 'controllers', 'swapping hands for controllers mid-grab lets go, shows the wands and the controller card');
+  await run({ cmd: 'input', mode: 'hand' });
+  r = await hand('right');
+  check(r.tracked && r.model && !r.wand, 'and back to hands');
+  // the panel's Reset puts it back on the table
+  await run({ cmd: 'head', at: [0, 1.6, 0], yaw: 0, pitch: -0.5 });
+  await run({ cmd: 'aim', hand: 'right', at: 'button:reset' });
+  await run({ cmd: 'pinch', hand: 'right' });
+  await until(() => !window.__cc.stage.tween && Math.abs(window.__cc.stage.holder.scale.x - 1 / 240) < 1e-4, null, 90000);
+  s = await st();
+  check(Math.abs(s.scale - 1 / 240) < 1e-4, 'pinching Reset puts it back on the table');
+
+  // the palm toward your face is the system menu gesture: pinches are ignored
+  const rig0 = await ev(() => window.__cc.rig.position.toArray());
+  const pl = await run({ cmd: 'place', hand: 'right', at: [0.12, 1.5, -0.28], fingers: 'up', palm: 'toward-head' });
+  r = await hand('right');
+  await run({ cmd: 'pinchdown', hand: 'right' });
+  const during = await hand('right');
+  await run({ cmd: 'pinchup', hand: 'right' });
+  const rig1 = await ev(() => window.__cc.rig.position.toArray());
+  s = await st();
+  check(r.palm && during.blocked && during.trigger === 0 && !s.grabbed && Math.hypot(rig1[0] - rig0[0], rig1[2] - rig0[2]) < 1e-3, `a pinch with the palm toward the head is ignored (palm ${pl.palm ? [pl.palm.x, pl.palm.y, pl.palm.z].map((v) => v.toFixed(2)).join(', ') : '?'}, trigger ${during.trigger})`);
+  await run({ cmd: 'place', hand: 'right', at: [0.12, 1.5, -0.28], fingers: 'up', palm: 'forward' });
+  r = await hand('right');
+  await run({ cmd: 'pinchdown', hand: 'right' });
+  const away = await hand('right');
+  await run({ cmd: 'pinchup', hand: 'right' });
+  check(!r.palm && away.trigger === 1, 'the same pinch with the palm turned away counts');
+
+  // teleport: point at the floor, see the marker, pinch
+  await run({ cmd: 'head', at: [0.3, 1.6, 0.2], look: [1.5, 0.5, 1.6] });
+  await run({ cmd: 'aim', hand: 'right', at: [1.5, 0, 1.6] });
+  r = await hand('right');
+  const marker = await ev(() => window.__cc.interaction.teleport.markers.right.visible);
+  await run({ cmd: 'shot', file: 'hands-teleport-floor.png' });
+  n = await teleports();
+  await run({ cmd: 'pinch', hand: 'right' });
+  await landed(n);
+  h = await headXZ();
+  check(r.aim === 'floor' && marker && Math.hypot(h[0] - 1.5, h[1] - 1.6) < 0.15 && (await rigR()) <= 8.3 + 1e-6, `pointing at the floor shows the landing marker; a pinch teleports there (head at ${h.map((v) => v.toFixed(2)).join(', ')})`);
+  // aimed near the wall: the landing is pulled in to the walking bounds
+  n = await teleports();
+  await run({ cmd: 'aim', hand: 'right', at: [0.5, 0, 8.8] });
+  await run({ cmd: 'pinch', hand: 'right' });
+  await landed(n);
+  let rr = await rigR();
+  check((await teleports()) > n && rr <= 8.3 + 1e-6 && rr > 7.5, `aimed by the wall, the landing stays inside the room's walking radius (rig ${rr.toFixed(2)} m from the centre, limit 8.3)`);
+  // far from the table the panel comes along; open the big view
+  await run({ cmd: 'head', yaw: 0, pitch: -0.55 });
+  await until(() => {
+    const a = window.__cc;
+    const h = a.camera.getWorldPosition(a.camera.position.clone());
+    return Math.hypot(a.panel.group.position.x - h.x, a.panel.group.position.z - h.z) < 0.6;
+  }, null, 60000);
+  await run({ cmd: 'wait', frames: 10 });
+  await run({ cmd: 'aim', hand: 'right', at: 'button:life' });
+  r = await hand('right');
+  await run({ cmd: 'pinch', hand: 'right' });
+  await until(() => !window.__cc.stage.tween && window.__cc.stage.mode === 'life', null, 120000);
+  s = await st();
+  check(r.aim === 'button' && s.stageMode === 'life' && Math.abs(s.scale - 1 / 12) < 0.002, 'away from the table the panel follows; pinching Up close opens the big view');
+  // teleport along the walkway
+  const wt = await ev(() => {
+    const p = window.__cc.rig.position;
+    const a = Math.atan2(p.z, p.x) + 0.5;
+    return [4.6 * Math.cos(a), 0, 4.6 * Math.sin(a)];
+  });
+  await run({ cmd: 'head', look: [wt[0], 1.0, wt[2]] });
+  await run({ cmd: 'aim', hand: 'right', at: wt });
+  r = await hand('right');
+  await run({ cmd: 'shot', file: 'hands-teleport-walkway.png' });
+  n = await teleports();
+  await run({ cmd: 'pinch', hand: 'right' });
+  await landed(n);
+  rr = await rigR();
+  h = await headXZ();
+  check(r.aim === 'floor' && rr >= 3.4 - 1e-6 && rr <= 5.1 + 1e-6 && Math.hypot(h[0] - wt[0], h[1] - wt[2]) < 0.3, `on the walkway, a pinch teleports along it (rig ${rr.toFixed(2)} m out, ring 3.4-5.1)`);
+  // aimed at the inner edge: pulled out onto the walk
+  const wi = await ev(() => {
+    const p = window.__cc.rig.position;
+    const a = Math.atan2(p.z, p.x) - 0.35;
+    return [3.2 * Math.cos(a), 0, 3.2 * Math.sin(a)];
+  });
+  n = await teleports();
+  await run({ cmd: 'aim', hand: 'right', at: wi });
+  await run({ cmd: 'pinch', hand: 'right' });
+  await landed(n);
+  rr = await rigR();
+  check((await teleports()) > n && rr >= 3.4 - 1e-6 && rr <= 5.1 + 1e-6, `aimed at the walkway's inner edge, the landing stays on the walk (rig ${rr.toFixed(2)} m out)`);
+  // leave with the panel's Exit button
+  await run({ cmd: 'head', yaw: 0, pitch: -0.55 });
+  await run({ cmd: 'wait', frames: 12 });
+  await run({ cmd: 'aim', hand: 'right', at: 'button:exit' });
+  r = await hand('right');
+  await run({ cmd: 'pinch', hand: 'right' });
+  await until(() => window.__cc.closed, null, 60000);
+  check(r.aim === 'button' && (await ev(() => window.__cc.closed && !window.__cc.renderer.xr.isPresenting)), 'pinching Exit leaves VR');
   await q.page.close();
 }
 

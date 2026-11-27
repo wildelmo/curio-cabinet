@@ -1,10 +1,18 @@
 import * as THREE from 'three';
+import { Teleport, clampRig } from './Teleport.js';
 
 /**
  * XR interaction: laser pointers that hover/press UI, shelf pedestals and
  * the hero's own controls (like the winding key); grip to pick the hero up
  * (near or at a distance); both grips to scale and turn it; A/X to wind,
- * B/Y to put it back; sticks to walk and turn.
+ * B/Y to put it back; sticks to walk and turn; the trigger on the floor to
+ * teleport there.
+ *
+ * Tracked hands have one input, the pinch, so its meaning is chosen when it
+ * starts and kept until it opens: on a button, pedestal or the key it
+ * presses (hold on the key to wind); on or in the hero it picks it up at the
+ * pinch point (both hands: scale and turn); on the floor it aims a teleport,
+ * and letting go blinks you there. Everything else is on the panel.
  */
 export class Interaction {
   constructor(app) {
@@ -15,20 +23,29 @@ export class Interaction {
     this.grabs = new Map(); // hand -> { offset }
     this.two = null;
     this.turnCooldown = 0;
+    this.usingHands = false; // a tracked hand is in use (card text, labels)
+    this._usedHands = null;
     this._m = new THREE.Matrix4();
     this._m2 = new THREE.Matrix4();
     this._p = new THREE.Vector3();
+    this._g = new THREE.Vector3();
+    this._h = new THREE.Vector3();
     this._q = new THREE.Quaternion();
     this._s = new THREE.Vector3();
+    this._blockers = [];
+    this._hits = [];
+    this.teleport = new Teleport(app);
     for (const side of ['left', 'right']) this.pointers[side] = makePointer(side);
   }
 
   attach(rig) {
     for (const p of Object.values(this.pointers)) rig.add(p.group);
+    this.teleport.attach(this.app.scene);
   }
 
-  /** world-space grip matrix of a hand */
+  /** world-space grip matrix of a hand (a tracked hand holds by its pinch point) */
   gripMatrix(hs, target) {
+    if (hs.isTrackedHand && hs.hasHold) return target.copy(hs.holdMatrix);
     const src = hs.grip && hs.grip.visible !== false ? hs.grip : hs.ray;
     src.updateWorldMatrix(true, false);
     return target.copy(src.matrixWorld);
@@ -55,18 +72,63 @@ export class Interaction {
     return null;
   }
 
+  /** with hands in toy mode away from the table, the panel comes along (App) */
+  wantsPanelNearby(camera) {
+    if (!this.usingHands || this.app.stage.mode === 'life') return false;
+    camera.getWorldPosition(this._h);
+    const home = this.app.panelHome;
+    return Math.hypot(this._h.x - home.x, this._h.z - home.z) > 1.3;
+  }
+
+  /** a hand went away (disconnected, swapped, tracking lost): let go of everything it held */
+  releaseSide(side, hands) {
+    const ptr = this.pointers[side];
+    if (ptr.hover) ptr.hover.setHover(false);
+    ptr.hover = null;
+    ptr.lastKey = null;
+    if (ptr.holding) {
+      ptr.holding.onEnd?.();
+      ptr.holding = null;
+    }
+    if (ptr.windingButton) {
+      ptr.windingButton.onEnd?.();
+      ptr.windingButton = null;
+    }
+    ptr.bHeld = 0;
+    ptr.role = null;
+    ptr.aim = null;
+    this.teleport.aims[side].valid = false;
+    this.teleport.show(side, 0);
+    if (this.grabs.has(side)) this.endGrab(side, hands);
+  }
+
   update(dt, hands, rig, camera) {
     const app = this.app;
     const stage = app.stage;
     const targets = this.targets();
     let shelfHover = null;
+    this.usingHands = (hands.left.connected && hands.left.isTrackedHand) || (hands.right.connected && hands.right.isTrackedHand);
+    if (this.usingHands !== this._usedHands) {
+      this._usedHands = this.usingHands;
+      app.card.setControls?.(this.usingHands ? 'hands' : 'controllers');
+    }
+    // the control panel's board stops a ray that just misses a button (no teleport behind it)
+    this._blockers.length = 0;
+    if (app.panel.group.visible) this._blockers.push(app.panel.board, app.panel.rim);
     for (const side of ['left', 'right']) {
       const hs = hands[side];
       const ptr = this.pointers[side];
-      if (!hs.connected) {
+      const isHand = hs.isTrackedHand;
+      const model = hs.handObject?.userData.model;
+      const live = hs.connected && (!isHand || hs.handVisible);
+      if (!live) {
+        if (ptr.live) this.releaseSide(side, hands);
+        ptr.live = false;
         ptr.group.visible = false;
+        if (model && isHand) model.update(hs.handObject, false);
         continue;
       }
+      ptr.live = true;
       ptr.group.visible = true;
       // ray
       this.raycaster.ray.origin.copy(hs.rayOrigin);
@@ -80,7 +142,28 @@ export class Interaction {
         const h = this.raycaster.intersectObject(stage.bodyProxy, false)[0];
         if (h && (!hit || h.distance < hit.distance)) heroHit = h;
       }
-      if (this.grabs.has(side)) target = null;
+      // tracked hands: is the pinch point in the hero (reach in and pinch)?
+      const handGrab = isHand && !!stage.asset && stage.mode !== 'life';
+      let handNear = false;
+      if (handGrab) {
+        const wb = stage.worldBounds(this._p);
+        this._g.setFromMatrixPosition(this.gripMatrix(hs, this._m));
+        handNear = this._g.distanceTo(wb.center) < wb.radius * 1.05 + 0.05;
+        // ...then a pedestal the ray finds behind the hero doesn't count (buttons and the key still do)
+        if (handNear && target && target.kind === 'shelf' && hit.distance > hs.rayOrigin.distanceTo(wb.center)) {
+          target = null;
+          hit = null;
+        }
+      }
+      // palm toward the head: the system's menu gesture; the hand points at nothing
+      const palmIdle = isHand && hs.palmFacing && !hs.triggerDown;
+      if (palmIdle) {
+        target = null;
+        hit = null;
+        heroHit = null;
+        handNear = false;
+      }
+      if (this.grabs.has(side) || ptr.role === 'teleport') target = null;
 
       // hover feedback
       if (ptr.hover && ptr.hover !== target?.button) ptr.hover.setHover(false);
@@ -97,8 +180,22 @@ export class Interaction {
       }
       ptr.lastKey = key;
 
-      // trigger
+      // the floor: where a teleport would land
+      let floor = false;
+      if (!target && !palmIdle && !this.grabs.has(side) && !handNear && !(heroHit && stage.mode !== 'life')) {
+        let blocked = Infinity;
+        if (this._blockers.length) {
+          this._hits.length = 0;
+          this.raycaster.intersectObjects(this._blockers, false, this._hits);
+          if (this._hits.length) blocked = this._hits[0].distance;
+        }
+        floor = this.teleport.aim(side, hs.rayOrigin, hs.rayDir, camera, blocked);
+      } else this.teleport.aims[side].valid = false;
+      ptr.aim = target ? target.kind : handNear || (handGrab && heroHit) ? 'hero' : floor ? 'floor' : null;
+
+      // trigger (a tracked hand's pinch)
       if (hs.triggerPressed && target) {
+        ptr.role = 'press';
         if (target.kind === 'button') {
           target.button.press();
           app.audio.ui('click');
@@ -116,6 +213,13 @@ export class Interaction {
           ptr.holding = target.interaction;
           target.interaction.onStart?.();
         }
+      } else if (hs.triggerPressed && isHand && (handNear || (handGrab && heroHit)) && !this.grabs.has(side)) {
+        // pinch on or in the hero: pick it up at the pinch point
+        ptr.role = 'grab';
+        this.startGrab(side, hs, true);
+      } else if (hs.triggerPressed && floor) {
+        ptr.role = 'teleport';
+        app.audio.ui('hover');
       }
       if (ptr.holding) {
         if (hs.triggerDown) ptr.holding.onHold?.(dt);
@@ -124,6 +228,14 @@ export class Interaction {
           ptr.holding = null;
         }
       }
+      // teleport: let go to blink to the marker (a release off the floor cancels)
+      if (ptr.role === 'teleport' && !hs.triggerDown) {
+        if (this.teleport.aims[side].valid) this.teleport.go(side);
+        ptr.role = null;
+      }
+      if (!hs.triggerDown && ptr.role !== 'teleport') ptr.role = null;
+      this.teleport.show(side, ptr.role === 'teleport' ? 2 : isHand && floor ? 1 : 0);
+
       // A/X: wind
       if (hs.primary && stage.asset) {
         const wind = stage.asset.interactions.find((i) => i.id === 'wind');
@@ -158,16 +270,24 @@ export class Interaction {
       if (hs.squeezePressed && stage.asset) {
         const wb = stage.worldBounds(this._p);
         this.gripMatrix(hs, this._m);
-        const gp = new THREE.Vector3().setFromMatrixPosition(this._m);
+        const gp = this._g.setFromMatrixPosition(this._m);
         const near = gp.distanceTo(wb.center) < wb.radius * 1.05 + 0.05;
         if (near || heroHit) this.startGrab(side, hs);
       }
-      if (this.grabs.has(side) && !hs.squeezeDown) this.endGrab(side, hands);
+      const grab = this.grabs.get(side);
+      if (grab && !(grab.byPinch ? hs.triggerDown : hs.squeezeDown)) this.endGrab(side, hands);
 
       // visuals
-      const len = hit ? hit.distance : heroHit ? heroHit.distance : 1.2;
-      const active = !!target || !!heroHit;
-      ptr.setRay(hs.rayOrigin, hs.rayDir, len, active, this.grabs.has(side), rig);
+      const grabbing = this.grabs.has(side);
+      const len = hit ? hit.distance : heroHit ? heroHit.distance : (floor && (isHand || ptr.role === 'teleport')) ? this.teleport.aims[side].distance : 1.2;
+      const active = !!target || !!heroHit || (isHand && (handNear || floor)) || ptr.role === 'teleport';
+      ptr.setRay(hs.rayOrigin, hs.rayDir, len, active, grabbing, rig);
+      ptr.setStyle(!isHand, palmIdle, isHand && hs.triggerDown && !!ptr.role);
+      if (model && isHand) {
+        const acting = hs.triggerDown && !!ptr.role;
+        const cue = acting ? 2 : active || handNear ? 0.25 + 0.75 * hs.pinchCloseness : 0;
+        model.update(hs.handObject, true, cue);
+      }
     }
 
     // grabbing
@@ -175,17 +295,18 @@ export class Interaction {
 
     // locomotion (sticks), not while scaling with both hands
     if (!this.two) this.locomote(dt, hands, rig, camera);
+    this.teleport.update(dt, camera);
     return shelfHover;
   }
 
-  startGrab(side, hs) {
+  startGrab(side, hs, byPinch = false) {
     const stage = this.app.stage;
     stage.grabbed = true;
     stage.tween = null;
     this.gripMatrix(hs, this._m);
     stage.holder.updateMatrixWorld();
     const offset = this._m.clone().invert().multiply(stage.holder.matrixWorld);
-    this.grabs.set(side, { offset, hs });
+    this.grabs.set(side, { offset, hs, byPinch });
     hs.pulse(0.5, 30);
     this.app.audio.ui('click');
     if (this.grabs.size === 2) this.beginTwo();
@@ -281,11 +402,7 @@ export class Interaction {
       const speed = 1.6;
       rig.position.addScaledVector(fwd, -L.stick.y * speed * dt).addScaledVector(right, L.stick.x * speed * dt);
       // stay in the room, or on the walkway around a floating big view
-      const walk = this.app.stage.mode === 'life' ? this.app.stage.lifeView?.walkway : null;
-      const min = walk ? walk[0] + 0.3 : 0, max = walk ? walk[1] - 0.3 : 8.3;
-      const r = Math.hypot(rig.position.x, rig.position.z);
-      if (r > max) rig.position.multiplyScalar(max / r);
-      else if (r < min && r > 1e-3) rig.position.multiplyScalar(min / r);
+      clampRig(rig.position, this.app.stage);
     }
   }
 }
@@ -312,12 +429,16 @@ function makePointer(side) {
   const _inv = new THREE.Matrix4();
   const _o = new THREE.Vector3();
   const _d = new THREE.Vector3();
+  let dotOn = false;
   return {
     group,
     hover: null,
     lastKey: null,
     holding: null,
     windingButton: null,
+    role: null, // what the held trigger/pinch is doing: 'press' | 'grab' | 'teleport'
+    aim: null, // what the ray is on: 'button' | 'shelf' | 'interaction' | 'hero' | 'floor'
+    live: false,
     setRay(origin, dir, len, active, grabbing, rig) {
       // group lives in rig space; convert world ray into it
       rig.updateMatrixWorld();
@@ -332,8 +453,16 @@ function makePointer(side) {
       line.scale.set(1, 1, len / rig.scale.x);
       lineMat.opacity = grabbing ? 0.08 : active ? 0.85 : 0.35;
       lineMat.color.set(active ? 0xffd38a : 0xfff2dc);
-      dot.visible = active && !grabbing;
+      dotOn = active && !grabbing;
+      dot.visible = dotOn;
       dot.position.copy(_o).addScaledVector(_d, len);
+    },
+    /** controllers show the wand; a hand hides its ray while its palm faces you, and its dot swells while it pinches */
+    setStyle(showWand, hidden, pinching) {
+      wand.visible = showWand;
+      line.visible = !hidden;
+      dot.visible = dotOn && !hidden;
+      dot.scale.setScalar(pinching ? 2.2 : 1);
     },
   };
 }

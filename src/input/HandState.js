@@ -40,6 +40,16 @@ export class HandState {
     this.rayOrigin = new THREE.Vector3();
     this.rayDir = new THREE.Vector3(0, 0, -1);
     this.hasTip = false;
+    // tracked hands only (filled by XRInput)
+    this.handObject = null; // three's XRHandSpace (joints)
+    this.handVisible = false; // the joints are tracked this frame
+    this.pinchRaw = false; // the hand is pinching (before the palm gate)
+    this.palmFacing = false; // palm toward the head: the system menu gesture, so pinches are ignored
+    this.pinchBlocked = false; // this pinch began palm-facing; ignored until it opens
+    this.pinchCloseness = 0; // 0 open .. 1 thumb and index touching (for the visual cue)
+    this.pinchPoint = new THREE.Vector3(); // between thumb tip and index tip (world)
+    this.holdMatrix = new THREE.Matrix4(); // pinch point + wrist orientation (world): what a pinch holds by
+    this.hasHold = false;
     this.uiBlocked = false;
     this.locoBusy = false;
     this._pulseT = 0;

@@ -157,7 +157,7 @@ export class Stage {
       const focus = L.focus ? new THREE.Vector3(L.focus[0] * s, (L.focus[1] - L.floor) * s, L.focus[2] * s) : null;
       app.placeRig(new THREE.Vector3(L.viewer[0], 0, L.viewer[1]), L.yaw || 0, focus);
       this.tweenTo({ position: new THREE.Vector3(0, -L.floor * s + (s === 1 ? 0.04 : 0), 0), quaternion: new THREE.Quaternion(), scale: s }, instant ? 0 : 2.4);
-      app.onStatus?.(`${this.asset.info.name}, ${(L.label || 'life size').toLowerCase()}. Walk around it with the left stick.`);
+      app.onStatus?.(`${this.asset.info.name}, ${(L.label || 'life size').toLowerCase()}. ${app.interaction?.usingHands ? 'Point at the floor and pinch to step round it.' : 'Walk around it with the left stick.'}`);
     } else if (!on && this.mode === 'life') {
       this.mode = 'toy';
       app.placeRig(new THREE.Vector3(0, 0, 0), 0);
