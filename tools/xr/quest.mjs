@@ -5,7 +5,8 @@
  * Quest 3 with two Touch Plus controllers, and lets a person or an agent
  * drive it step by step: put the headset somewhere, point a controller at a
  * thing and pull the trigger, grab, push the sticks, and screenshot exactly
- * what the headset sees.
+ * what the headset sees. It can swap the controllers for tracked hands
+ * (IWER's articulated hands) and point, place and pinch them the same way.
  *
  *   node tools/xr/quest.mjs serve [--port 9555] [--query "?instant&asset=globe"] [--size 1280x720]
  *       then POST one JSON command at a time:
@@ -23,17 +24,24 @@
  *   enter                       press Enter VR and wait for the headset view
  *   exit                        end the session (as the Quest menu button would)
  *   head  {at?, look?, yaw?, pitch?}     put the headset (eye) at a spot / aim it
- *   aim   {hand, at, from?}     point a controller's ray at a target
- *   place {hand, at, look?}     put a controller (its ray origin) at a spot
- *   move  {hand|"head", to, ms} glide there over ms (grabs follow)
- *   press {hand, button, ms?}   press and release trigger|grip|a|b|x|y|stick
+ *   aim   {hand, at, from?}     point a controller's ray (or a hand's target ray) at a target
+ *   place {hand, at, look?}     put a controller (its ray origin) at a spot; a hand
+ *         {anchor?, fingers?, palm?}  puts its pinch point ("grasp", or anchor) there,
+ *                               reaching naturally, or along fingers/palm directions
+ *                               ("up", "forward", "toward-head", ... or [x,y,z])
+ *   move  {hand|"head", to, ms} glide there over ms (grabs follow; a placed hand moves its pinch point)
+ *   press {hand, button, ms?}   press and release trigger|grip|a|b|x|y|stick (a hand: pinch)
  *   down / up {hand, button}    hold / let go of a button
  *   stick {hand, x, y, ms?}     push a thumbstick (y -1 = forward) then release
  *   shake {hand, amplitude?, count?}    shake a controller up and down
  *   wait  {ms?, frames?}
  *   shot  {file?}               screenshot of the headset view (png)
+ *   input {mode}                "hand" or "controller": swap what you hold (after enter)
+ *   pinch {hand, ms?}           pinch and let go (hands; trigger presses also pinch a hand)
+ *   pinchdown / pinchup {hand}  close / open a pinch and keep it so
+ *   pose  {hand, pose}          a hand's shape: "default", "point", "pinch", ...
  *   find  {name}                world centre and radius of a scene object
- *   ray   {hand}                what that controller's ray is pointing at
+ *   ray   {hand}                what that controller's (or hand's) ray is pointing at
  *   state                       a summary of the app
  *   eval  {js}                  evaluate an expression in the page
  *   quit
@@ -52,6 +60,7 @@ const IWER = path.join(ROOT, 'node_modules', 'iwer', 'build', 'iwer.min.js');
 // compact order, not the WebXR gamepad's), so controls are looked up by name
 const BUTTONS = { trigger: ['trigger'], grip: ['squeeze'], squeeze: ['squeeze'], stick: ['thumbstick'], a: ['a', 'x'], x: ['x', 'a'], b: ['b', 'y'], y: ['y', 'b'] };
 const DEVICE = { left: 'controller-left', right: 'controller-right', head: 'headset' };
+const HAND = { left: 'hand-left', right: 'hand-right' };
 
 /** in-page bootstrap: install the emulated Quest 3 before the app runs */
 const BOOT = `
@@ -121,13 +130,24 @@ async function helpers(page) {
         const d = cam.getWorldDirection(new THREE.Vector3());
         return { pos: p.toArray().map((x) => +x.toFixed(3)), dir: d.toArray().map((x) => +x.toFixed(3)) };
       },
+      /** what the app is held with now: IWER's controller, or its tracked hand */
+      input(hand) {
+        const d = window.__quest;
+        return d.primaryInputMode === 'hand' ? d.hands[hand] : d.controllers[hand];
+      },
       controllerWorld(hand) {
-        const c = window.__quest.controllers[hand];
+        const c = qd.input(hand);
         return qd.fromXR({ x: c.position.x, y: c.position.y, z: c.position.z }).toArray();
       },
-      /** first named thing along a controller's ray */
+      /** a world direction in the headset's reference space (named directions pass through) */
+      dirXR(d) {
+        if (!Array.isArray(d)) return d;
+        const v = new THREE.Vector3(d[0], d[1], d[2]).applyQuaternion(qd.rigQuat().invert());
+        return { x: v.x, y: v.y, z: v.z };
+      },
+      /** first named thing along a controller's (or hand's) ray */
       ray(hand) {
-        const c = window.__quest.controllers[hand];
+        const c = qd.input(hand);
         const o = qd.fromXR(c.position);
         const q = qd.rigQuat().multiply(new THREE.Quaternion(c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w));
         const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
@@ -143,7 +163,7 @@ async function helpers(page) {
         return rc
           .intersectObject(app.scene, true)
           .map((h) => ({ name: named(h.object), seen: seen(h.object) || /^proxy:/.test(h.object.name), distance: +h.distance.toFixed(3), point: h.point.toArray().map((x) => +x.toFixed(3)) }))
-          .filter((h) => h.seen && !/^(xr-|pointer)/.test(h.name))
+          .filter((h) => h.seen && !/^(xr-|pointer|hand-|teleport-)/.test(h.name))
           .slice(0, 4)
           .map(({ seen, ...h }) => h);
       },
@@ -196,6 +216,18 @@ export class Quest {
 
   dispatch(method, params) {
     return this.page.evaluate(([m, p]) => window.__quest.remote.dispatch(m, p), [method, params]);
+  }
+
+  /** are the emulated hands what the app is held with? */
+  handMode() {
+    return this.page.evaluate(() => window.__quest.primaryInputMode === 'hand');
+  }
+
+  /** ramp a hand's pinch to 0..1 (IWER selects at 0.9 and lets go at 0.7) */
+  async pinchTo(hand, value) {
+    // (the last pinch may have ended the session, e.g. on the Exit button)
+    if (!(await this.page.evaluate(() => window.__cc.renderer.xr.isPresenting))) return;
+    await this.dispatch('set_select_value', { device: HAND[hand], value, duration: 0.1 });
   }
 
   /** the remote-API index of a named control on a controller */
@@ -274,6 +306,24 @@ export class Quest {
       }
       case 'aim':
       case 'place': {
+        if (c.cmd === 'place' && (await this.handMode())) {
+          // a hand: put its pinch point (or another anchor) there and pin it, so pinching keeps it put
+          await p.evaluate(({ hand, at, look, anchor, fingers, palm, thumb }) => {
+            const qd = window.__qd;
+            const pos = qd.target(at);
+            const x = qd.toXR(pos);
+            let orientation = 'auto';
+            if (fingers) orientation = palm ? { fingers: qd.dirXR(fingers), palm: qd.dirXR(palm) } : { fingers: qd.dirXR(fingers), thumb: qd.dirXR(thumb || 'up') };
+            else if (look) {
+              const q = qd.lookQuat(pos, qd.target(look));
+              orientation = { x: q.x, y: q.y, z: q.z, w: q.w };
+            }
+            return window.__quest.remote.dispatch('set_transform', { device: hand === 'left' ? 'hand-left' : 'hand-right', position: { x: x.x, y: x.y, z: x.z }, orientation, anchor: anchor || 'grasp' });
+          }, { ...c, hand });
+          await this.frames(3);
+          const hs = await this.dispatch('get_hand_state', { device: HAND[hand] });
+          return { hand, ray: await p.evaluate((h) => window.__qd.ray(h), hand), pinch: hs.pinchValue, anchors: hs.anchors, palm: hs.axes.palm };
+        }
         await p.evaluate(({ hand, at, from, look, cmd }) => {
           const qd = window.__qd;
           const head = qd.headWorld();
@@ -287,8 +337,9 @@ export class Quest {
           const aimAt = cmd === 'place' ? (look ? qd.target(look) : [origin[0] + d[0], origin[1] + d[1], origin[2] + d[2]]) : qd.target(at);
           const p = qd.toXR(origin);
           const q = qd.lookQuat(origin, aimAt);
+          const hands = window.__quest.primaryInputMode === 'hand';
           return window.__quest.remote.dispatch('set_transform', {
-            device: hand === 'left' ? 'controller-left' : 'controller-right',
+            device: hands ? (hand === 'left' ? 'hand-left' : 'hand-right') : hand === 'left' ? 'controller-left' : 'controller-right',
             position: { x: p.x, y: p.y, z: p.z },
             orientation: { x: q.x, y: q.y, z: q.z, w: q.w },
           });
@@ -297,7 +348,7 @@ export class Quest {
         return { hand, controller: await p.evaluate((h) => window.__qd.controllerWorld(h), hand), ray: await p.evaluate((h) => window.__qd.ray(h), hand) };
       }
       case 'move': {
-        const dev = c.hand === 'head' ? 'headset' : DEVICE[hand];
+        const dev = c.hand === 'head' ? 'headset' : (await this.handMode()) ? HAND[hand] : DEVICE[hand];
         const pos = await p.evaluate((to) => {
           const x = window.__qd.toXR(window.__qd.target(to));
           return { x: x.x, y: x.y, z: x.z };
@@ -306,9 +357,24 @@ export class Quest {
         await this.frames(2);
         return { ok: true };
       }
+      case 'pinch':
+      case 'pinchdown':
+      case 'pinchup':
       case 'press':
       case 'down':
       case 'up': {
+        const kind = { pinch: 'press', pinchdown: 'down', pinchup: 'up' }[c.cmd] || c.cmd;
+        if (kind !== c.cmd || ((c.button || 'trigger') === 'trigger' && (await this.handMode()))) {
+          // a tracked hand pinches: close the fingers, (hold,) open them
+          if (kind !== 'up') await this.pinchTo(hand, 1);
+          if (kind === 'press') {
+            await this.frames(2);
+            if (c.ms) await p.waitForTimeout(c.ms);
+          }
+          if (kind !== 'down') await this.pinchTo(hand, 0);
+          await this.frames(3);
+          return { ok: true, presenting: await p.evaluate(() => window.__cc.renderer.xr.isPresenting), status: await p.evaluate(() => document.getElementById('status')?.textContent || '') };
+        }
         const names = BUTTONS[c.button || 'trigger'];
         if (!names) throw new Error(`unknown button ${c.button}`);
         const dev = DEVICE[hand];
@@ -340,11 +406,18 @@ export class Quest {
       }
       case 'shake': {
         // quick up-down strokes, one per frame or so (whatever is held moves too)
-        const dev = DEVICE[hand];
+        const dev = (await this.handMode()) ? HAND[hand] : DEVICE[hand];
         const r = await p.evaluate(
           async ({ dev, amp, count, period }) => {
-            const c = window.__quest.controllers[dev === 'controller-left' ? 'left' : 'right'].position;
-            const base = { x: c.x, y: c.y, z: c.z };
+            let base;
+            if (dev.startsWith('hand')) {
+              // a placed hand moves by its pinned anchor
+              const s = await window.__quest.remote.dispatch('get_hand_state', { device: dev });
+              base = s.pin ? s.pin.target : s.position;
+            } else {
+              const c = window.__quest.controllers[dev === 'controller-left' ? 'left' : 'right'].position;
+              base = { x: c.x, y: c.y, z: c.z };
+            }
             const moves = [];
             for (let i = 0; i < count; i++) moves.push(window.__quest.remote.dispatch('animate_to', { device: dev, position: { ...base, y: base.y + (i % 2 ? -amp : amp) }, duration: period }));
             moves.push(window.__quest.remote.dispatch('animate_to', { device: dev, position: base, duration: period }));
@@ -356,6 +429,16 @@ export class Quest {
         await this.frames(2);
         return r;
       }
+      case 'input': {
+        const mode = c.mode === 'hand' || c.mode === 'hands' ? 'hand' : 'controller';
+        const r = await this.dispatch('set_input_mode', { mode });
+        // wait until the app has the new input sources
+        await p.waitForFunction((hand) => ['left', 'right'].every((s) => window.__cc.hands[s].connected && window.__cc.hands[s].isTrackedHand === hand), mode === 'hand', { timeout: 60000 });
+        await this.frames(3);
+        return r;
+      }
+      case 'pose':
+        return this.dispatch('set_hand_pose', { device: HAND[hand], poseId: c.pose || 'default' });
       case 'wait':
         if (c.frames) await this.frames(c.frames);
         if (c.ms) await p.waitForTimeout(c.ms);
@@ -370,6 +453,9 @@ export class Quest {
         } finally {
           await p.evaluate(() => (window.__cc.paused = false));
         }
+        // while paused, the XR camera's world matrix loses the rig; render once so the
+        // next command reads the head where it really is (it matters once you have teleported)
+        await this.frames(1);
         return { file };
       }
       case 'find':
@@ -391,6 +477,9 @@ export class Quest {
             status: document.getElementById('status')?.textContent || '',
             head: window.__qd.headWorld(),
             controllers: { left: window.__qd.controllerWorld('left').map((x) => +x.toFixed(3)), right: window.__qd.controllerWorld('right').map((x) => +x.toFixed(3)) },
+            input: window.__quest.primaryInputMode,
+            rig: a.rig.position.toArray().map((x) => +x.toFixed(3)),
+            aim: { left: a.interaction.pointers.left.aim, right: a.interaction.pointers.right.aim },
             fps: a.stats?.fps,
             drawCalls: a.stats?.drawCalls,
           };

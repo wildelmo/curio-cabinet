@@ -91,17 +91,19 @@ The headset needs HTTPS for WebXR. The dev server makes a self-signed certificat
 
 ### Controls
 
-| | VR (Touch controllers) | Desktop |
-|---|---|---|
-| Bring a curio to the table | point at its pedestal + **trigger** | click the pedestal |
-| Wind it up | **trigger** on the key (brass key / key crystal), or hold **A/X** | hold the key, the *Hold to wind* button, or **W** |
-| Shake the snow globe | grab it and shake it, or the *Shake* button | the *Shake* button or **S** |
-| Pick it up | **grip** (near it or pointing at it) | – |
-| Scale and turn | **both grips**, pull apart or together | scroll to zoom right into the gears |
-| Put it back | tap **B/Y** or the *Reset* button | **R** |
-| Exit | hold **B/Y**, or the *Exit* button | the *Exit* button |
-| Life size / Up close | the *Life size* (carousel) or *Up close* (globe) button | the button or **L** |
-| Move | left stick walks, right stick snap-turns | drag to orbit |
+| | VR (Touch controllers) | VR (your hands) | Desktop |
+|---|---|---|---|
+| Bring a curio to the table | point at its pedestal + **trigger** | point at its pedestal + **pinch** | click the pedestal |
+| Wind it up | **trigger** on the key (brass key / key crystal), or hold **A/X** | **pinch and hold** on the key | hold the key, the *Hold to wind* button, or **W** |
+| Shake the snow globe | grab it and shake it, or the *Shake* button | shake it in your pinch, or the *Shake* button | the *Shake* button or **S** |
+| Pick it up | **grip** (near it or pointing at it) | **pinch** on it, or reach in and pinch | – |
+| Scale and turn | **both grips**, pull apart or together | **pinch with both hands**, pull apart or together | scroll to zoom right into the gears |
+| Put it back | tap **B/Y** or the *Reset* button | the *Reset* button | **R** |
+| Exit | hold **B/Y**, or the *Exit* button | the *Exit* button | the *Exit* button |
+| Life size / Up close | the *Life size* (carousel) or *Up close* (globe) button | the same buttons | the button or **L** |
+| Move | left stick walks, right stick snap-turns, or hold the **trigger** on the floor and let go to teleport | point at the floor, **pinch**, and let go to teleport | drag to orbit |
+
+**Playing with your hands.** Put the controllers down and the gallery switches to hand tracking: your hands appear as ivory gloves with brass cuffs, and the card by the table prints the hand controls. There is one gesture, the pinch, and what it does depends on where it starts: on a button, a pedestal or the key it presses; on the curio (or with your fingers inside it) it picks the curio up by the pinch; on the floor it shows a brass ring where you will land, and opening your fingers takes you there. Hands have no buttons, so *Reset*, *Put away*, the big view and *Exit* are on the panel, which comes with you when you step away from the table. A pinch made with your palm turned toward your face is the Quest's own menu gesture, so the gallery ignores it. Hands give no haptic click; the thumb and index fingertips turn gold when a pinch would do something and glow while it does. Pick the controllers back up at any time and they take over again.
 
 URL options: `?instant` skips the assembly show, `?asset=carousel` or `?asset=globe` picks what loads first, `?empty` starts with an empty table.
 
@@ -183,8 +185,8 @@ The `dev/` pages are a small lab for sculpting. `dev/horse.html?yaw=0` and `dev/
 
 ```bash
 npm run lint
-npm test           # headless Chromium: desktop run, then an emulated Quest with two Touch controllers
-node tools/test/run.mjs --only=iwer   # one section: desktop, quest, globe-desktop, globe, exit or iwer
+npm test           # headless Chromium: desktop run, then an emulated Quest with two Touch controllers, then with tracked hands
+node tools/test/run.mjs --only=iwer   # one section: desktop, quest, globe-desktop, globe, exit, iwer or hands
 ```
 
 The test boots the gallery and plays through the real interactions:
@@ -200,6 +202,7 @@ The test boots the gallery and plays through the real interactions:
 - that each carousel horse's mane covers the top of its neck from withers to poll, as the carousel actually draws it: the horse is meshed at each level of detail and rays dropped straight down onto the crest must hit hair, never the neck (`tools/test/maneCoverage.js`)
 - that the town's small things are attached: every lantern and string light hangs from a lamp, a post or a wire, the guards walk on top of the wall (never on air or through a tower), and every flag flies from its pole (`tools/test/floaters.js`)
 - the whole visit again on **Meta's own WebXR emulator** ([IWER](https://github.com/meta-quest/immersive-web-emulation-runtime), the emulator behind Meta's Immersive Web SDK) as a Quest 3 with Touch Plus controllers, driven only through the controls: pointing at a pedestal and pulling the trigger, the Up close button, walking round the walkway with the stick, tapping B, squeezing the grip to pick the globe up and shaking it, and the Exit button
+- the visit a third time with IWER's **tracked hands** and no controllers: the gloves appear and the wands go, the card switches to hand controls, a pinch brings the globe to the table, presses panel buttons, picks the globe up by the pinch point and shakes it, both hands stretch it, a pinch with the palm toward the face does nothing, a pinch on the floor or the walkway teleports and never lands outside the room or off the walk, and swapping hands for controllers mid-grab lets go cleanly
 
 It also writes the screenshots in `docs/screenshots`.
 
@@ -217,7 +220,7 @@ curl -s localhost:9555 -d '{"cmd":"head","look":[0,1.75,0]}'
 curl -s localhost:9555 -d '{"cmd":"shot","file":"town.png"}'
 ```
 
-Targets are world positions in metres or names of things in the scene (`pedestal:globe`, `button:shake`, `proxy:hero`). The full command list is at the top of the file. `node tools/xr/quest.mjs run steps.json` plays a saved list of commands.
+Targets are world positions in metres or names of things in the scene (`pedestal:globe`, `button:shake`, `proxy:hero`). `{"cmd":"input","mode":"hand"}` swaps the controllers for tracked hands; after that `aim`, `place` and `move` position a hand, and `pinch`, `pinchdown` and `pinchup` work its thumb and finger. The full command list is at the top of the file. `node tools/xr/quest.mjs run steps.json` plays a saved list of commands.
 
 `node tools/xr/tour.mjs --out shots` runs a fixed inspection tour of the snow globe's Up close view. It visits about twenty viewpoints:
 - round the walkway and leaning over the rail;

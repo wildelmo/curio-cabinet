@@ -163,6 +163,26 @@ export class ControlPanel {
   }
 }
 
+/** how to play, for each way of playing */
+const CONTROLS = {
+  controllers: [
+    ['Trigger', 'point at a pedestal to bring a curio to the table; press buttons; hold on the key to wind it'],
+    ['Grip', 'pick it up. Grab with both hands and pull apart to make it bigger'],
+    ['A / X', 'hold to wind it up (the key)'],
+    ['Shake', 'shake the snow globe for real, or press Shake'],
+    ['B / Y', 'tap to put it back on the table; hold to exit'],
+    ['Sticks', 'left to walk, right to turn'],
+  ],
+  hands: [
+    ['Pinch', 'point at a pedestal to bring a curio to the table; pinch the buttons; pinch and hold on the key to wind it'],
+    ['Hold', 'pinch on it, or reach in and pinch, to pick it up. Pinch with both hands and pull apart to make it bigger'],
+    ['Shake', 'shake the snow globe in your pinch, or press Shake'],
+    ['Walk', 'point at the floor, pinch, and let go to step there'],
+    ['Panel', 'Reset puts it back on the table; Exit leaves'],
+    ['Palm', 'a pinch with your palm toward you opens the Quest menu, so it does nothing here'],
+  ],
+};
+
 /** a printed museum card with the asset's story and the controls */
 export class InfoCard {
   constructor() {
@@ -170,10 +190,22 @@ export class InfoCard {
     this.tex = texture(this.c);
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.4), new THREE.MeshStandardMaterial({ map: this.tex, roughness: 0.8 }));
     this.mesh.name = 'info-card';
+    this.controls = 'controllers'; // or 'hands': which "how to play" the card prints
+    this.info = null;
+    this.status = '';
     this.set(null);
   }
 
+  /** print the controls for 'controllers' or 'hands' (redraws only on a change) */
+  setControls(kind) {
+    if (!CONTROLS[kind] || kind === this.controls) return;
+    this.controls = kind;
+    this.set(this.info, this.status);
+  }
+
   set(info, status = '') {
+    this.info = info;
+    this.status = status;
     const ctx = this.c.getContext('2d');
     const W = 1024, H = 1280;
     ctx.fillStyle = '#efe4cc';
@@ -207,15 +239,7 @@ export class InfoCard {
     y += 70;
     ctx.font = `32px ${SANS}`;
     ctx.fillStyle = '#2a1a10';
-    const lines = [
-      ['Trigger', 'point at a pedestal to bring a curio to the table; press buttons; hold on the key to wind it'],
-      ['Grip', 'pick it up. Grab with both hands and pull apart to make it bigger'],
-      ['A / X', 'hold to wind it up (the key)'],
-      ['Shake', 'shake the snow globe for real, or press Shake'],
-      ['B / Y', 'tap to put it back on the table; hold to exit'],
-      ['Sticks', 'left to walk, right to turn'],
-    ];
-    for (const [k, v] of lines) {
+    for (const [k, v] of CONTROLS[this.controls]) {
       ctx.font = `700 32px ${SANS}`;
       ctx.fillText(k, 90, y);
       ctx.font = `32px ${SANS}`;
