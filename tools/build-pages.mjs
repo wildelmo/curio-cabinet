@@ -34,9 +34,11 @@ for (const dir of ['src', 'library', 'vendor', 'dev']) {
 for (const f of ['sw.js', 'LICENSE']) fs.copyFileSync(path.join(ROOT, f), path.join(OUT, f));
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
 
-let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-const before = html;
-html = html.replaceAll('"./vendor/', `"./${v}/vendor/`).replace('src="./src/main.js"', `src="./${v}/src/main.js"`);
-if (html === before || !html.includes(`./${v}/src/main.js`)) throw new Error('index.html paths not found; update build-pages.mjs');
-fs.writeFileSync(path.join(OUT, 'index.html'), html);
+for (const page of ['index.html', 'lighthouse.html']) {
+  let html = fs.readFileSync(path.join(ROOT, page), 'utf8');
+  const before = html;
+  html = html.replaceAll('"./vendor/', `"./${v}/vendor/`).replace('src="./src/', `src="./${v}/src/`);
+  if (html === before || !html.includes(`./${v}/src/`)) throw new Error(`${page} paths not found; update build-pages.mjs`);
+  fs.writeFileSync(path.join(OUT, page), html);
+}
 console.log(`built _site with code under ${v}/`);

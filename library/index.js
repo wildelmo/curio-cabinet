@@ -20,5 +20,10 @@ export const CATALOG = [
   },
   { id: 'orrery', name: 'Brass Orrery', tagline: 'Planets on nested arms', comingSoon: true },
   { id: 'city', name: 'Clockwork City', tagline: 'A little town that runs itself', comingSoon: true },
-  { id: 'lighthouse', name: 'Lighthouse', tagline: 'Waves, gulls and a turning lamp', comingSoon: true },
+  {
+    id: 'lighthouse',
+    name: 'Le Phare des Baleines',
+    tagline: 'A clockwork seascape',
+    load: () => import('./lighthouse/index.js').then((m) => ({ info: m.info, create: m.createLighthouse })),
+  },
 ];
