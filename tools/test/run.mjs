@@ -17,7 +17,7 @@ import { openQuest } from '../xr/quest.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'docs', 'screenshots');
 const QUICK = process.argv.includes('--quick');
-// --only=desktop|quest|globe-desktop|globe|exit|iwer|hands runs just that section
+// --only=desktop|quest|lighthouse|globe-desktop|globe|exit|iwer|hands runs just that section
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7);
 const want = (name) => !ONLY || ONLY === name;
 fs.mkdirSync(OUT, { recursive: true });
@@ -752,6 +752,69 @@ if (want('quest')) {
     screen: !document.getElementById('closed').classList.contains('hidden'),
   }), f0);
   check(!closed.presenting && closed.stopped && closed.screen, 'Exit ends VR and stops the app');
+  await page.close();
+}
+
+// ----------------------------------------------------- clockwork seascape
+if (want('lighthouse')) {
+  console.log('\n▶ Le Phare des Baleines');
+  const page = await browser.newPage({ viewport: { width: 640, height: 440 } });
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => {
+    if (m.type() === 'error' && !/GPU stall|ReadPixels/i.test(m.text())) errors.push(m.text());
+  });
+  await page.goto(url + 'lighthouse.html');
+  await page.waitForFunction(() => document.getElementById('pause').onclick !== null, null, { timeout: 90000 });
+  await page.locator('#pause').click();
+  check(await page.locator('#pause').getAttribute('aria-pressed') === 'true', 'the study can be paused');
+  await page.locator('#wind').click();
+  check(await page.locator('#pause').getAttribute('aria-pressed') === 'false', 'winding starts it again');
+  await page.locator('#reset').click();
+  await page.locator('#pause').click();
+  const study = await page.evaluate(async () => {
+    const { CATALOG } = await import('/library/index.js');
+    const { create } = await CATALOG.find(e => e.id === 'lighthouse').load();
+    const ctx = { step: async () => {} };
+    const shelf = await create(ctx, { lod: 'shelf' });
+    let draws = 0;
+    shelf.root.traverse(o => { if (o.isMesh) draws++; });
+    shelf.dispose();
+
+    const hero = await create(ctx, { lod: 'hero' });
+    let notes = 0, ready = 0, peak = 0, meshes = 0, spray = false, breach = false, dive = false;
+    hero.events.on('assembled', () => ready++);
+    hero.events.on('note', () => notes++);
+    hero.assemble();
+    const find = name => hero.root.getObjectByName(name);
+    const boat = find('cutter'), whale = find('humpback');
+    const start = boat.position.clone();
+    for (let i = 0; i < 90; i++) hero.update(1 / 30);
+    hero.interactions.find(it => it.id === 'wind').onHold(1);
+    for (let i = 0; i < 180; i++) {
+      hero.update(1 / 30);
+      breach ||= whale.visible && whale.position.y > 8;
+      dive ||= breach && !whale.visible;
+      spray ||= find('spray').visible;
+      let triangles = 0, calls = 0;
+      hero.root.traverseVisible(o => {
+        if (!o.isMesh || !o.material.visible) return;
+        triangles += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3 * (o.isInstancedMesh ? o.count : 1);
+        calls++;
+      });
+      peak = Math.max(peak, triangles);
+      meshes = Math.max(meshes, calls);
+    }
+    const moving = boat.position.distanceTo(start) > 4 && find('beacon').visible;
+    let disposed = false;
+    find('swell').material.uniforms.grain.value.addEventListener('dispose', () => { disposed = true; });
+    hero.dispose();
+    return { draws, ready, notes, moving, breach, dive, spray, peak, meshes, disposed };
+  });
+  check(study.draws === 1, 'one mesh on the pedestal');
+  check(study.ready === 1 && study.notes > 0 && study.moving, 'assembly, music, cutter and beacon');
+  check(study.breach && study.dive && study.spray, 'the whale breaches, throws spray and dives');
+  check(study.peak < 60000 && study.meshes <= 30, `one eye before shadows, peak ${study.peak} triangles in ${study.meshes} meshes`);
+  check(study.disposed, 'unloading releases the sea texture');
   await page.close();
 }
 

@@ -76,6 +76,16 @@ A crystal snow globe on a base of near-black obsidian. Rock claws curl up around
   <img src="docs/screenshots/13-vr-shelf.png" width="32%" alt="The shelf of curios" />
 </p>
 
+## The third curio: *Le Phare des Baleines*
+
+![A humpback breaching as a red-sailed cutter rounds the lighthouse](docs/screenshots/22-lighthouse.png)
+
+A striped lighthouse keeps watch over a rocky headland. Follow the timber steps from the keeper’s door to the jetty. Just beyond it a humpback rolls out of the sea, flicks its flukes and dives under the cutter’s wake.
+
+- Open `lighthouse.html` for a standalone view. Drag to orbit, scroll or pinch to zoom, and pause mid-breach to see the pleats under the whale’s jaw. Sound starts muted.
+- In the gallery, pick the lighthouse on the far right or open `?asset=lighthouse`. Wind the brass helm to spin the beacon and play the tune. **Up close** takes you to a walkway around the bay.
+- Four travelling waves drive both the water shader and the boat’s pitch. The flock and the spray each use one instanced draw. The shelf model merges into one mesh.
+
 ## Try it
 
 **On a Meta Quest (2, 3, 3S, Pro):** open the published page in the Quest browser and press **Enter VR**. When GitHub Pages is enabled for this repository (Settings → Pages → *GitHub Actions*), the `Deploy to GitHub Pages` workflow publishes `main`.
@@ -94,18 +104,18 @@ The headset needs HTTPS for WebXR. The dev server makes a self-signed certificat
 | | VR (Touch controllers) | VR (your hands) | Desktop |
 |---|---|---|---|
 | Bring a curio to the table | point at its pedestal + **trigger** | point at its pedestal + **pinch** | click the pedestal |
-| Wind it up | **trigger** on the key (brass key / key crystal), or hold **A/X** | **pinch and hold** on the key | hold the key, the *Hold to wind* button, or **W** |
+| Wind it up | **trigger** on the key (brass key / key crystal / helm), or hold **A/X** | **pinch and hold** on the key | hold the key, the *Hold to wind* button, or **W** |
 | Shake the snow globe | grab it and shake it, or the *Shake* button | shake it in your pinch, or the *Shake* button | the *Shake* button or **S** |
 | Pick it up | **grip** (near it or pointing at it) | **pinch** on it, or reach in and pinch | – |
 | Scale and turn | **both grips**, pull apart or together | **pinch with both hands**, pull apart or together | scroll to zoom right into the gears |
 | Put it back | tap **B/Y** or the *Reset* button | the *Reset* button | **R** |
 | Exit | hold **B/Y**, or the *Exit* button | the *Exit* button | the *Exit* button |
-| Life size / Up close | the *Life size* (carousel) or *Up close* (globe) button | the same buttons | the button or **L** |
+| Life size / Up close | the *Life size* (carousel) or *Up close* (globe and lighthouse) button | the same buttons | the button or **L** |
 | Move | left stick walks, right stick snap-turns, or hold the **trigger** on the floor and let go to teleport | point at the floor, **pinch**, and let go to teleport | drag to orbit |
 
 **Playing with your hands.** Put the controllers down and the gallery switches to hand tracking: your hands appear as ivory gloves with brass cuffs, and the card by the table prints the hand controls. There is one gesture, the pinch, and what it does depends on where it starts: on a button, a pedestal or the key it presses; on the curio (or with your fingers inside it) it picks the curio up by the pinch; on the floor it shows a brass ring where you will land, and opening your fingers takes you there. Hands have no buttons, so *Reset*, *Put away*, the big view and *Exit* are on the panel, which comes with you when you step away from the table. A pinch made with your palm turned toward your face is the Quest's own menu gesture, so the gallery ignores it. Hands give no haptic click; the thumb and index fingertips turn gold when a pinch would do something and glow while it does. Pick the controllers back up at any time and they take over again.
 
-URL options: `?instant` skips the assembly show, `?asset=carousel` or `?asset=globe` picks what loads first, `?empty` starts with an empty table.
+URL options: `?instant` skips the assembly show, `?asset=carousel`, `?asset=globe` or `?asset=lighthouse` picks what loads first, `?empty` starts with an empty table.
 
 In VR the gallery asks the headset for 90 Hz. If frames keep missing, it goes back to 72 Hz (the Quest browser's usual default), and only if 72 Hz still misses does it blur the edges of the view more (fixed foveation). It remembers for two weeks that 90 Hz didn't hold on a headset, so later visits start at 72. To try other settings on a headset:
 
@@ -170,6 +180,13 @@ library/
     crystals.js         glowing crystal clusters
     glass.js            fresnel glass, aurora curtains, stars
     score.js            Berceuse du Givre
+  lighthouse/
+    index.js            createLighthouse(ctx, { lod }), winding, assembly and score
+    dimensions.js       water level, tower position and cutter course
+    coast.js            compass, headland, cottage and lighthouse
+    sea.js              waves, foam, wakes and beacon
+    whale.js            humpback, breach and spray
+    wind.js             cutter and gulls
 ```
 
 ### Adding a curio

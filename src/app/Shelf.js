@@ -116,7 +116,6 @@ export class Shelf {
 const SHAPES = {
   orrery: [0.14, 0.26, 0],
   city: [0.2, 0.12, 0.8],
-  lighthouse: [0.08, 0.34, 0],
 };
 
 /** a dust cloth thrown over something: a sagging, folded drape */

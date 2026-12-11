@@ -4,7 +4,7 @@
  * a frame costs in each view, how much of that is the shadow pass, and where
  * the triangles live (the room, each shelf preview, the hero).
  *
- *   node tools/xr/budget.mjs [--out budget] [--only carousel,globe] [--shots] [--compare old/budget.json]
+ *   node tools/xr/budget.mjs [--out budget] [--only carousel,globe,lighthouse] [--shots] [--compare old/budget.json]
  *
  * Views, per curio: on the table, held close at 3x (as when you pick it up
  * and stretch it with both hands), and its big view (life size / up close).
@@ -27,7 +27,7 @@ const opt = (k, d) => {
   return i >= 0 ? args[i + 1] : d;
 };
 const out = path.resolve(opt('out', 'budget'));
-const only = opt('only', '') ? opt('only').split(',') : ['carousel', 'globe'];
+const only = opt('only', '') ? opt('only').split(',') : ['carousel', 'globe', 'lighthouse'];
 const shots = args.includes('--shots');
 const compare = opt('compare', '');
 fs.mkdirSync(out, { recursive: true });
