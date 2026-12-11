@@ -17,7 +17,7 @@ import { openQuest } from '../xr/quest.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'docs', 'screenshots');
 const QUICK = process.argv.includes('--quick');
-// --only=desktop|quest|lighthouse|globe-desktop|globe|exit|iwer|hands runs just that section
+// --only=desktop|quest|post|lighthouse|globe-desktop|globe|exit|iwer|hands runs just that section
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7);
 const want = (name) => !ONLY || ONLY === name;
 fs.mkdirSync(OUT, { recursive: true });
@@ -752,6 +752,76 @@ if (want('quest')) {
     screen: !document.getElementById('closed').classList.contains('hidden'),
   }), f0);
   check(!closed.presenting && closed.stopped && closed.screen, 'Exit ends VR and stops the app');
+  await page.close();
+}
+
+// -------------------------------------------------- The Midnight Post
+if (want('post')) {
+  console.log('\n▶ The Midnight Post');
+  const page = await browser.newPage({ viewport: { width: 490, height: 360 } });
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => {
+    if (m.type() === 'error' && !/GPU stall|ReadPixels/i.test(m.text())) errors.push(m.text());
+  });
+  await page.goto(url + 'post.html');
+  await page.waitForFunction(() => document.getElementById('ride').onclick !== null, null, { timeout: 90000 });
+  const actions = await page.evaluate(() => {
+    const click = id => document.getElementById(id).click();
+    const active = id => document.getElementById(id).ariaPressed === 'true';
+    click('ride');
+    click('pause');
+    const riding = active('ride') && active('pause');
+    click('wind');
+    const sent = !active('ride') && !active('pause');
+    click('pause');
+    return riding && sent;
+  });
+  check(actions, 'follow the train, pause and send a letter to resume the wide view');
+  const result = await page.evaluate(async () => {
+    const { CATALOG } = await import('/library/index.js');
+    const { create } = await CATALOG.find(item => item.id === 'post').load();
+    const { lap, track } = await import('/library/post/book.js');
+    const { Object3D } = await import('three');
+    const ctx = { step: async () => {} };
+    const shelf = await create(ctx, { lod: 'shelf' });
+    let draws = 0;
+    shelf.root.traverse(o => { if (o.isMesh) draws++; });
+    shelf.dispose();
+    const asset = await create(ctx, { lod: 'hero' });
+    let ready = 0, notes = 0, peak = 0, count = 0, error = 0;
+    asset.events.on('assembled', () => ready++);
+    asset.events.on('note', () => notes++);
+    asset.assemble();
+    for (let i = 0; i < 96; i++) asset.update(1 / 30);
+    const seal = asset.interactions[0];
+    seal.onStart();
+    seal.onHold(1);
+    const get = name => asset.root.getObjectByName(name);
+    const train = get('locomotive'), mail = get('winged letters');
+    const pose = new Object3D();
+    for (let i = 0; i < 900; i++) {
+      asset.update(1 / 30);
+      error = Math.max(error, train.position.distanceTo(track(asset.state.distance - lap, pose).position));
+      if (mail.count <= count) continue;
+      count = mail.count;
+      let tris = 0;
+      asset.root.traverseVisible(o => {
+        if (!o.isMesh || !o.material.visible) return;
+        const g = o.geometry;
+        tris += (g.index?.count ?? g.attributes.position.count) / 3 * (o.isInstancedMesh ? o.count : g.instanceCount ?? 1);
+      });
+      peak = Math.max(peak, tris);
+    }
+    const arrived = mail.count === 3;
+    let disposed = false;
+    get('storybook:parchment').material.map.addEventListener('dispose', () => { disposed = true; });
+    asset.dispose();
+    return { draws, ready, notes, count, arrived, peak, error, disposed };
+  });
+  check(result.ready === 1 && result.notes > 0 && result.error < 1e-6, 'the train completes a circuit without a seam and the clockwork plays');
+  check(result.count === 10 && result.arrived, 'seven additional letters take flight and reach the postbox');
+  check(result.draws === 1 && result.peak < 100000, `one shelf draw and ${result.peak} triangles at peak mail volume`);
+  check(result.disposed, 'the printed page texture is released');
   await page.close();
 }
 

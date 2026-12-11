@@ -18,6 +18,12 @@ export const CATALOG = [
     tagline: 'A dragon kingdom in a snow globe',
     load: () => import('./globe/index.js').then((m) => ({ info: m.info, create: m.createGlobe })),
   },
+  {
+    id: 'post',
+    name: 'The Midnight Post',
+    tagline: 'A storybook railway',
+    load: () => import('./post/index.js').then((m) => ({ info: m.info, create: m.createPost })),
+  },
   { id: 'orrery', name: 'Brass Orrery', tagline: 'Planets on nested arms', comingSoon: true },
   { id: 'city', name: 'Clockwork City', tagline: 'A little town that runs itself', comingSoon: true },
   {
