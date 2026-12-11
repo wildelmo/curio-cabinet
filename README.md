@@ -86,6 +86,16 @@ A striped lighthouse keeps watch over a rocky headland. Follow the timber steps 
 - In the gallery, pick the lighthouse on the far right or open `?asset=lighthouse`. Wind the brass helm to spin the beacon and play the tune. **Up close** takes you to a walkway around the bay.
 - Four travelling waves drive both the water shader and the boat’s pitch. The flock and the spray each use one instanced draw. The shelf model merges into one mesh.
 
+## The fourth curio · *The Midnight Post*
+
+![A steam train crossing an open storybook under a cherry tree and crescent moon](docs/screenshots/23-midnight-post.png)
+
+After dark, the post office in the cherry tree opens for business. A little red engine circles the book while envelopes sprout wings and find their way to the postbox under the clock.
+
+- Open `post.html` and choose **Send a letter**. Follow the letters past the moon, then press the train icon to ride alongside the engine. Turn on sound to hear the music box.
+- In the cabinet, pick the open book or use `?asset=post`. Wind the red wax seal to send the mail. Choose **Up close** to walk around the railway.
+- The engine and carriages follow the same track at fixed intervals measured along the rails. The shelf preview uses one mesh. The full model stays under 100,000 triangles even with ten letters in flight.
+
 ## Try it
 
 **On a Meta Quest (2, 3, 3S, Pro):** open the published page in the Quest browser and press **Enter VR**. When GitHub Pages is enabled for this repository (Settings → Pages → *GitHub Actions*), the `Deploy to GitHub Pages` workflow publishes `main`.
@@ -110,12 +120,12 @@ The headset needs HTTPS for WebXR. The dev server makes a self-signed certificat
 | Scale and turn | **both grips**, pull apart or together | **pinch with both hands**, pull apart or together | scroll to zoom right into the gears |
 | Put it back | tap **B/Y** or the *Reset* button | the *Reset* button | **R** |
 | Exit | hold **B/Y**, or the *Exit* button | the *Exit* button | the *Exit* button |
-| Life size / Up close | the *Life size* (carousel) or *Up close* (globe and lighthouse) button | the same buttons | the button or **L** |
+| Life size / Up close | the *Life size* (carousel) or *Up close* (globe, lighthouse and storybook) button | the same buttons | the button or **L** |
 | Move | left stick walks, right stick snap-turns, or hold the **trigger** on the floor and let go to teleport | point at the floor, **pinch**, and let go to teleport | drag to orbit |
 
 **Playing with your hands.** Put the controllers down and the gallery switches to hand tracking: your hands appear as ivory gloves with brass cuffs, and the card by the table prints the hand controls. There is one gesture, the pinch, and what it does depends on where it starts: on a button, a pedestal or the key it presses; on the curio (or with your fingers inside it) it picks the curio up by the pinch; on the floor it shows a brass ring where you will land, and opening your fingers takes you there. Hands have no buttons, so *Reset*, *Put away*, the big view and *Exit* are on the panel, which comes with you when you step away from the table. A pinch made with your palm turned toward your face is the Quest's own menu gesture, so the gallery ignores it. Hands give no haptic click; the thumb and index fingertips turn gold when a pinch would do something and glow while it does. Pick the controllers back up at any time and they take over again.
 
-URL options: `?instant` skips the assembly show, `?asset=carousel`, `?asset=globe` or `?asset=lighthouse` picks what loads first, `?empty` starts with an empty table.
+URL options: `?instant` skips the assembly show, `?asset=carousel`, `?asset=globe`, `?asset=post` or `?asset=lighthouse` picks what loads first, `?empty` starts with an empty table.
 
 In VR the gallery asks the headset for 90 Hz. If frames keep missing, it goes back to 72 Hz (the Quest browser's usual default), and only if 72 Hz still misses does it blur the edges of the view more (fixed foveation). It remembers for two weeks that 90 Hz didn't hold on a headset, so later visits start at 72. To try other settings on a headset:
 
@@ -187,6 +197,13 @@ library/
     sea.js              waves, foam, wakes and beacon
     whale.js            humpback, breach and spray
     wind.js             cutter and gulls
+  post/
+    index.js            createPost(ctx, { lod }), winding, assembly and score
+    book.js             printed pages, wax seal and raised railway
+    station.js          post office and working clock tower
+    tree.js             flowering branches, falling petals and tunnel
+    train.js            locomotive, coaches, wheels and steam
+    sky.js              moon, stars and winged letters
 ```
 
 ### Adding a curio
@@ -256,4 +273,4 @@ With `--shots` it saves a picture of each view and a close-up of every shelf pre
 
 ## What's next
 
-The shelf still has dust cloths over a **brass orrery**, a **clockwork city** that builds itself (traffic, day and night, windows lighting up) and a **lighthouse** with waves and a turning lamp. Other ideas: a steam train on a figure-eight, a Ferris wheel, a marble run, a snow globe you shake, an aquarium, and a cuckoo clock.
+The shelf still has dust cloths over a **brass orrery** and a **clockwork city** that builds itself (traffic, day and night, windows lighting up). Other ideas: a steam train on a figure-eight, a Ferris wheel, a marble run, a snow globe you shake, an aquarium, and a cuckoo clock.

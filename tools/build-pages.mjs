@@ -34,7 +34,7 @@ for (const dir of ['src', 'library', 'vendor', 'dev']) {
 for (const f of ['sw.js', 'LICENSE']) fs.copyFileSync(path.join(ROOT, f), path.join(OUT, f));
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
 
-for (const page of ['index.html', 'lighthouse.html']) {
+for (const page of ['index.html', 'lighthouse.html', 'post.html']) {
   let html = fs.readFileSync(path.join(ROOT, page), 'utf8');
   const before = html;
   html = html.replaceAll('"./vendor/', `"./${v}/vendor/`).replace('src="./src/', `src="./${v}/src/`);
